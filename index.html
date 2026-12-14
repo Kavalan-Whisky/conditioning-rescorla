@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>古典制約 Rescorla–Wagner 模擬器</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#10131f;color:#eef0ff;line-height:1.55}
+header{padding:28px 18px 10px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(26px,5vw,42px)}h1 span{color:#ffb454}.sub{color:#aab2d5;max-width:760px}
+main{max-width:1080px;margin:auto;padding:14px 18px 30px;display:grid;gap:16px}.card{background:#1a1f33;border:1px solid #2c3352;border-radius:16px;padding:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}label{font-size:14px;color:#c6cbf0;display:grid;gap:5px}
+input,select{width:100%;padding:10px;border-radius:9px;border:1px solid #3a426b;background:#11162a;color:#fff;font-size:16px}
+button{padding:11px 16px;border:0;border-radius:10px;background:#ffb454;color:#201304;font-weight:700;cursor:pointer;font-size:15px}button.alt{background:#39406b;color:#fff}button:active{transform:scale(.98)}
+.row{display:flex;flex-wrap:wrap;gap:9px;align-items:center}.formula{font-family:ui-monospace,monospace;background:#11162a;padding:12px;border-radius:10px;overflow-x:auto;white-space:nowrap}
+canvas{width:100%;height:320px;background:#0d1020;border-radius:12px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#11162a;border-radius:12px;padding:12px}.stat b{font-size:24px;display:block;color:#ffd08a}.small{color:#9aa3c7;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:7px;border-bottom:1px solid #2c3352;text-align:right}th:first-child,td:first-child{text-align:left}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:14px}.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px}
+footer{max-width:1080px;margin:auto;padding:0 18px 34px;color:#8b93b8;font-size:13px}details summary{cursor:pointer;font-weight:700}
+@media(max-width:560px){canvas{height:250px}.card{padding:14px}}
+</style></head><body>
+<header><h1>古典制約 <span>Rescorla–Wagner</span></h1>
+<p class="sub">親手操縱線索顯著性 α、US 學習率 β 與 US 強度 λ，觀察習得、消退、阻斷（blocking）與遮蔽（overshadowing）如何從同一個預測誤差規則湧現。</p></header>
+<main>
+<section class="card"><div class="formula">ΔV<sub>i</sub> = α<sub>i</sub> · β · ( λ − ΣV )　　ΣV = 本試次所有出現線索的聯結強度總和</div>
+<p class="small">關鍵：更新量取決於「US 是否出乎意料」（預測誤差 λ−ΣV），而非單純配對次數。已能完全預測 US 時，新線索學不到東西——這就是阻斷效應。</p></section>
+
+<section class="card"><h2>實驗設計</h2><div class="grid">
+<label>範式預設<select id="preset">
+<option value="acquisition">習得：A+</option>
+<option value="extinction">消退：A+ → A−</option>
+<option value="blocking" selected>阻斷：A+ → AB+</option>
+<option value="overshadowing">遮蔽：AB+</option>
+<option value="inhibition">條件抑制：A+ / AB− 交替</option>
+<option value="partial">部分增強：A+ 50%</option>
+</select></label>
+<label>α<sub>A</sub> 線索 A 顯著性 <span id="aAv">0.30</span><input id="alphaA" type="range" min="0.01" max="1" step="0.01" value="0.3"></label>
+<label>α<sub>B</sub> 線索 B 顯著性 <span id="aBv">0.30</span><input id="alphaB" type="range" min="0.01" max="1" step="0.01" value="0.3"></label>
+<label>β US 學習率 <span id="bv">0.50</span><input id="beta" type="range" min="0.01" max="1" step="0.01" value="0.5"></label>
+<label>λ US 最大強度<input id="lambda" type="number" min="0.1" max="5" step="0.1" value="1"></label>
+<label>每階段試次<input id="trials" type="number" min="1" max="200" step="1" value="30"></label>
+</div>
+<div class="row" style="margin-top:14px"><button id="run">▶ 執行模擬</button><button class="alt" id="step">單步試次</button><button class="alt" id="reset">重置</button>
+<label style="display:flex;gap:6px;align-items:center"><input id="compare" type="checkbox" checked style="width:auto">同時顯示對照組（無阻斷史的 B）</label></div>
+<p id="phaseInfo" class="small"></p></section>
+
+<section class="card"><div class="legend" id="legend"></div><canvas id="chart" width="1000" height="420" aria-label="聯結強度學習曲線"></canvas>
+<div class="stats" id="stats" style="margin-top:12px"></div></section>
+
+<section class="card"><h2>參數敏感性掃描</h2><p class="small">固定其他參數，掃描 α<sub>B</sub> 從 0.05 到 1.0，看最終 V<sub>B</sub>。在阻斷範式中，即使 B 很顯著也幾乎學不到——因為預測誤差已被 A 吃光。</p>
+<button class="alt" id="sweep">掃描 αB 敏感性</button><div id="sweepOut" style="overflow-x:auto;margin-top:10px"></div></section>
+
+<section class="card"><details><summary>怎麼讀結果？教學說明</summary>
+<p><b>習得</b>：V 以負加速曲線趨近 λ，預測誤差逐漸歸零。<b>消退</b>：λ=0 時誤差為負，V 衰減回 0（模型中是「學回零」，真實消退還涉及情境依賴的抑制學習，RW 模型無法完全捕捉）。<b>遮蔽</b>：AB 同時訓練，兩者瓜分 λ，比例約等於 α 之比。<b>阻斷</b>：A 先學滿後 AB 複合訓練，誤差≈0，B 幾乎不增長。<b>條件抑制</b>：AB− 使 V<sub>B</sub> 變負，成為抑制線索。</p>
+<p class="small">限制：原始 RW 模型無法解釋潛伏抑制、感覺預調節與回顧性重估等現象，後續模型（如 Pearce–Hall）讓 α 本身隨驚訝程度變化。</p></details></section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途，模擬結果僅供教學示範，不構成任何臨床診斷或治療建議。模型為 Rescorla &amp; Wagner (1972) 理論的教學實作。</footer>
+<script>
+"use strict";
+const COLORS={A:"#ffb454",B:"#5ec8ff",C:"#ff7eb6",control:"#8dff9a"};
+// Core RW update: Vs/alphas are objects keyed by cue; present = array of cue names
+function rwUpdate(Vs,alphas,beta,lambda,present){
+  const sumV=present.reduce((s,c)=>s+(Vs[c]||0),0);
+  const pe=lambda-sumV, out=Object.assign({},Vs), deltas={};
+  present.forEach(c=>{const d=(alphas[c]||0)*beta*pe;deltas[c]=d;out[c]=(Vs[c]||0)+d;});
+  return {Vs:out,deltas,predictionError:pe,sumV};
+}
+// A phase: {present:[...],lambda,trials,alternate?:{present,lambda}} ; rng for partial reinforcement
+function simulate(cfg){
+  const alphas=cfg.alphas,beta=cfg.beta;
+  let Vs={};Object.keys(alphas).forEach(c=>Vs[c]=0);
+  const history=[Object.assign({trial:0,pe:null,phase:-1},Vs)];
+  let t=0;const rng=cfg.rng||Math.random;
+  cfg.phases.forEach((ph,pi)=>{
+    for(let i=0;i<ph.trials;i++){
+      let present=ph.present,lam=ph.lambda;
+      if(ph.alternate&&i%2===1){present=ph.alternate.present;lam=ph.alternate.lambda;}
+      if(ph.reinforceProb!==undefined&&rng()>=ph.reinforceProb)lam=0;
+      const r=rwUpdate(Vs,alphas,beta,lam,present);Vs=r.Vs;t++;
+      history.push(Object.assign({trial:t,pe:r.predictionError,phase:pi,present:present.join("")},Vs));
+    }
+  });
+  return {final:Object.assign({},Vs),history};
+}
+function presetPhases(name,trials,lambda){
+  switch(name){
+    case "acquisition":return [{present:["A"],lambda,trials}];
+    case "extinction":return [{present:["A"],lambda,trials},{present:["A"],lambda:0,trials}];
+    case "blocking":return [{present:["A"],lambda,trials},{present:["A","B"],lambda,trials}];
+    case "overshadowing":return [{present:["A","B"],lambda,trials}];
+    case "inhibition":return [{present:["A"],lambda,trials:trials*2,alternate:{present:["A","B"],lambda:0}}];
+    case "partial":return [{present:["A"],lambda,trials:trials*2,reinforceProb:0.5}];
+    default:throw new Error("unknown preset "+name);
+  }
+}
+function mulberry(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function runPreset(name,opts){
+  opts=opts||{};const trials=opts.trials||30,lambda=opts.lambda!==undefined?opts.lambda:1;
+  const alphas={A:opts.alphaA!==undefined?opts.alphaA:0.3,B:opts.alphaB!==undefined?opts.alphaB:0.3};
+  const beta=opts.beta!==undefined?opts.beta:0.5;
+  const main=simulate({alphas,beta,phases:presetPhases(name,trials,lambda),rng:mulberry(opts.seed||42)});
+  // control: B trained in compound without prior A history (same compound trials)
+  const control=simulate({alphas,beta,phases:[{present:["A","B"],lambda,trials}]});
+  return {main,control,alphas,beta,lambda,trials,preset:name};
+}
+function sweepAlphaB(name,opts){
+  const rows=[];for(let a=0.05;a<=1.0001;a+=0.05){const r=runPreset(name,Object.assign({},opts,{alphaB:+a.toFixed(2)}));rows.push({alphaB:+a.toFixed(2),VB:r.main.final.B,VA:r.main.final.A,controlVB:r.control.final.B});}
+  return rows;
+}
+// ---- UI ----
+const $=id=>document.getElementById(id);
+let state={result:null,stepIdx:0};
+function readOpts(){return{alphaA:+$("alphaA").value,alphaB:+$("alphaB").value,beta:+$("beta").value,lambda:+$("lambda").value,trials:Math.max(1,Math.min(200,+$("trials").value||30))};}
+function draw(upto){
+  const cv=$("chart");let ctx=null;try{ctx=cv.getContext&&cv.getContext("2d");}catch(e){}
+  const res=state.result;if(!res)return;
+  const hist=res.main.history.slice(0,upto===undefined?undefined:upto+1);
+  const last=hist[hist.length-1];
+  $("legend").innerHTML='<span><i class="dot" style="background:'+COLORS.A+'"></i>V<sub>A</sub></span><span><i class="dot" style="background:'+COLORS.B+'"></i>V<sub>B</sub></span>'+($("compare").checked?'<span><i class="dot" style="background:'+COLORS.control+'"></i>對照組 V<sub>B</sub>（無阻斷史）</span>':"");
+  const pe=last.pe===null?"—":last.pe.toFixed(3);
+  $("stats").innerHTML=[["目前試次",last.trial],["V<sub>A</sub>",(last.A||0).toFixed(3)],["V<sub>B</sub>",(last.B||0).toFixed(3)],["預測誤差 λ−ΣV",pe],["對照組最終 V<sub>B</sub>",res.control.final.B.toFixed(3)]].map(x=>'<div class="stat"><span class="small">'+x[0]+'</span><b>'+x[1]+'</b></div>').join("");
+  if(!ctx)return;
+  const W=cv.width,H=cv.height,pad=54;ctx.clearRect(0,0,W,H);
+  const all=res.main.history, maxT=Math.max(1,all[all.length-1].trial);
+  let lo=0,hi=res.lambda;all.forEach(h=>{lo=Math.min(lo,h.A||0,h.B||0);hi=Math.max(hi,h.A||0,h.B||0);});
+  const X=t=>pad+(W-pad-16)*t/maxT, Y=v=>H-42-(H-80)*(v-lo)/((hi-lo)||1);
+  ctx.strokeStyle="#39406b";ctx.fillStyle="#9aa3c7";ctx.font="15px sans-serif";ctx.lineWidth=1;
+  [lo,0,res.lambda,hi].filter((v,i,a)=>a.indexOf(v)===i).forEach(v=>{ctx.beginPath();ctx.moveTo(pad,Y(v));ctx.lineTo(W-16,Y(v));ctx.stroke();ctx.fillText(v.toFixed(2),8,Y(v)+5);});
+  ctx.fillText("試次 →",W-70,H-12);
+  // phase boundary
+  const b=res.main.history.find(h=>h.phase===1);if(b){ctx.strokeStyle="#5a6390";ctx.setLineDash([6,5]);ctx.beginPath();ctx.moveTo(X(b.trial-1),24);ctx.lineTo(X(b.trial-1),H-42);ctx.stroke();ctx.setLineDash([]);ctx.fillText("階段 2",X(b.trial-1)+6,38);}
+  function line(get,color,data){ctx.strokeStyle=color;ctx.lineWidth=3;ctx.beginPath();data.forEach((h,i)=>{const x=X(h.trial),y=Y(get(h));i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();}
+  if($("compare").checked)line(h=>h.B,COLORS.control,res.control.history.map(h=>({trial:h.trial,B:h.B})));
+  line(h=>h.A||0,COLORS.A,hist);line(h=>h.B||0,COLORS.B,hist);
+}
+function run(){state.result=runPreset($("preset").value,readOpts());state.stepIdx=state.result.main.history.length-1;
+  const names={acquisition:"A+ 習得",extinction:"A+ 後 A− 消退",blocking:"A+ 後 AB+（B 被阻斷）",overshadowing:"AB+ 複合（互相遮蔽）",inhibition:"A+ 與 AB− 交替（B 成抑制線索）",partial:"A 50% 部分增強（種子固定可重現）"};
+  $("phaseInfo").textContent="範式："+names[$("preset").value]+"；每階段 "+state.result.trials+" 試次。";
+  draw();}
+$("run").addEventListener("click",run);
+$("reset").addEventListener("click",()=>{state.stepIdx=0;draw(0);});
+$("step").addEventListener("click",()=>{if(!state.result)run();if(state.stepIdx>=state.result.main.history.length-1)state.stepIdx=0;else state.stepIdx++;draw(state.stepIdx);});
+$("sweep").addEventListener("click",()=>{
+  const rows=sweepAlphaB($("preset").value,readOpts());
+  $("sweepOut").innerHTML="<table><tr><th>αB</th><th>最終 VA</th><th>最終 VB</th><th>對照組 VB</th></tr>"+rows.map(r=>"<tr><td>"+r.alphaB.toFixed(2)+"</td><td>"+r.VA.toFixed(3)+"</td><td>"+r.VB.toFixed(3)+"</td><td>"+r.controlVB.toFixed(3)+"</td></tr>").join("")+"</table>";});
+[["alphaA","aAv"],["alphaB","aBv"],["beta","bv"]].forEach(([i,o])=>$(i).addEventListener("input",()=>{$(o).textContent=(+$ (i).value).toFixed(2);}));
+$("preset").addEventListener("change",run);$("compare").addEventListener("change",()=>draw());
+run();
+window.__app={rwUpdate,simulate,presetPhases,runPreset,sweepAlphaB,mulberry,getState:()=>state};
+</script></body></html>
